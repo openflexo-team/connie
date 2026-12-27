@@ -42,6 +42,8 @@ package org.openflexo.connie.java;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import org.openflexo.connie.ContextualizedBindable;
 import org.openflexo.connie.type.TypeUtils;
@@ -58,13 +60,17 @@ import org.openflexo.connie.type.UnresolvedType;
  */
 public class JavaTypingSpace implements TypingSpace {
 
-	private List<Package> importedPackages = new ArrayList<>();
+	private static final Logger LOGGER = Logger.getLogger(JavaTypingSpace.class.getName());
+
+	private final List<Package> importedPackages;
 	private List<Class> importedClasses = new ArrayList<>();
 
 	public JavaTypingSpace() {
-		importedPackages = new ArrayList<>();
-		importedPackages.add(Package.getPackage("java.lang"));
-		importedPackages.add(Package.getPackage("java.util"));
+		this(List.of(String.class.getPackage(), List.class.getPackage()));
+	}
+
+	JavaTypingSpace(List<Package> importedPackages) {
+		this.importedPackages = new ArrayList<>(importedPackages);
 	}
 
 	/**
@@ -109,25 +115,38 @@ public class JavaTypingSpace implements TypingSpace {
 	 */
 	@Override
 	public Type resolveType(String typeAsString) {
-
-		try {
-			return Class.forName(typeAsString);
-		} catch (ClassNotFoundException e1) {
-			for (Package importedPackage : importedPackages) {
-				try {
-					return Class.forName(importedPackage.getName() + "." + typeAsString);
-				} catch (ClassNotFoundException e2) {
-					// Silently continue
-				}
-			}
-			for (Class<?> aClass : importedClasses) {
-				if (aClass.getSimpleName().equals(typeAsString)) {
-					return aClass;
-				}
-			}
-			return new UnresolvedType(typeAsString);
+		Class<?> resolved = findClass(typeAsString);
+		if (resolved != null) {
+			return resolved;
 		}
+		for (Package importedPackage : importedPackages) {
+			resolved = findClass(importedPackage.getName() + "." + typeAsString);
+			if (resolved != null) {
+				return resolved;
+			}
+		}
+		for (Class<?> aClass : importedClasses) {
+			if (aClass.getSimpleName().equals(typeAsString)) {
+				return aClass;
+			}
+		}
+		return new UnresolvedType(typeAsString);
+	}
 
+	private Class<?> findClass(String name) {
+		try {
+			return Class.forName(name);
+		} catch (ClassNotFoundException e) {
+			// A normal miss while probing packages.
+		} catch (LinkageError e) {
+			reportLinkageError(name, e);
+		}
+		return null;
+	}
+
+	/** A class was found but could not be loaded. Parsers can attach the cause to the source declaration. */
+	protected void reportLinkageError(String name, LinkageError cause) {
+		LOGGER.log(Level.WARNING, "Cannot load class " + name, cause);
 	}
 
 	@Override
